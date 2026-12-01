@@ -500,6 +500,98 @@ describe('Real Route-Level D1 SQLite & R2 Integration Test Suite', () => {
       expect((log as any).admin_email).toBe('admin@alfaaz.com');
     });
 
+    it('GET /recruit/research/sessions/:session_id loads persisted game_band, warmup, and interpretation after /recruit/complete without recompute=true', async () => {
+      const consentRes = await app.request('/recruit/consent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmed_18_plus: true, choices: { research_telemetry: true } })
+      }, getTestEnv());
+      const sId = (await consentRes.json() as any).session_id;
+
+      await app.request('/recruit/accessibility', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sId, modes_enabled: ['high_contrast'] })
+      }, getTestEnv());
+
+      await app.request('/recruit/warmup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_id: sId,
+          tap_latency_baseline_ms: 210,
+          reading_dwell_baseline_ms: 1850,
+          pointer_type: 'mouse',
+          viewport_class: 'desktop'
+        })
+      }, getTestEnv());
+
+      await app.request('/recruit/sjt/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_id: sId,
+          responses: { S1: 'S1A', S2: 'S2B', S3: 'S3C', S4: 'S4A', S5: 'S5B', S6: 'S6C', S7: 'S7D' }
+        })
+      }, getTestEnv());
+
+      let seq = 1;
+      const ev = (mini_game: string, action: string, data: Record<string, unknown> = {}) => ({
+        seq: seq++, mini_game, action, data, t_ms: seq * 10
+      });
+      const events = [
+        ev('F1', 'correct'), ev('F1', 'correct'),
+        ev('F2', 'correct'),
+        ev('A1', 'correct'), ev('A1', 'correct'),
+        ev('A2', 'decision_logged', { stimulus_id: 'EXC_01', action_id: 'flag_exception' }),
+        ev('A2', 'decision_logged', { stimulus_id: 'EXC_02', action_id: 'file_standard' }),
+        ev('A2', 'decision_logged', { stimulus_id: 'EXC_03', action_id: 'flag_exception' }),
+        ev('C1', 'correct'), ev('C2', 'correct'),
+        ev('E1', 'correct'), ev('E1', 'correct'), ev('E1', 'correct'), ev('E1', 'correct'),
+        ev('E2', 'correct'),
+        ev('Q1', 'optional_resource_viewed', { stimulus_id: 'Q1_D1', resource_id: 'OPT_USEFUL_1' }),
+        ev('Q1', 'optional_resource_viewed', { stimulus_id: 'Q1_D2', resource_id: 'OPT_USEFUL_2' }),
+        ev('Q2', 'clue_inspected', { stimulus_id: 'Q2_T1', clue_id: 'CLUE_1' }),
+        ev('CR1', 'correct'), ev('CR1', 'correct'),
+        ev('CR3', 'correct'),
+        ev('M1', 'unit_completed', { stimulus_id: 'M1_U1' }),
+        ev('M2', 'unit_completed', { stimulus_id: 'M2_O1', is_mandatory: false }),
+        ev('M2', 'unit_completed', { stimulus_id: 'M2_O2', is_mandatory: false })
+      ];
+      const telRes = await app.request('/recruit/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sId, events })
+      }, getTestEnv());
+      expect(telRes.status).toBe(200);
+
+      const completeRes = await app.request('/recruit/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sId })
+      }, getTestEnv());
+      expect(completeRes.status).toBe(200);
+
+      const adminToken = await createToken('admin@alfaaz.com', 'ADMIN', jwtSecret);
+      const dossierRes = await app.request(`/recruit/research/sessions/${sId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      }, getTestEnv());
+      expect(dossierRes.status).toBe(200);
+
+      const dossier: any = await dossierRes.json();
+      expect(dossier.profile_summary.completeness).toBe('COMPLETE');
+      expect(dossier.profile_summary.core_game_coverage.usable_count).toBe(14);
+      expect(dossier.metadata.warmup).toMatchObject({ status: 'RECORDED', pointer_type: 'mouse', used_in_game_scoring: false });
+      expect(dossier.metadata.accessibility.modes_enabled).toEqual(['high_contrast']);
+      expect(dossier.interpretation.within_person_profile.status).toBe('AVAILABLE');
+      for (const dim of dossier.dimensions) {
+        expect(['LOW', 'MODERATE', 'HIGH']).toContain(dim.games.band);
+        expect(dim.interpretation.gba_evidence).not.toBeNull();
+        expect(['AVAILABLE', 'LIMITED_EVIDENCE']).toContain(dim.interpretation.cross_method_status);
+      }
+      expect(dossier.interpretation.cross_parameter_observations.every((obs: any) => obs.status !== 'SJT_ONLY' && obs.status !== 'NOT_AVAILABLE')).toBe(true);
+    });
+
     it('GET and POST /recruit/research/interview-settings reads and writes settings in D1', async () => {
       const adminToken = await createToken('admin@alfaaz.com', 'ADMIN', jwtSecret);
 
@@ -542,17 +634,19 @@ describe('Real Route-Level D1 SQLite & R2 Integration Test Suite', () => {
       await mockDb.prepare("INSERT INTO recruit_sessions (session_id, status) VALUES ('sess_resched_1', 'CONSENTED')").run();
       await mockDb.prepare("INSERT INTO recruit_sessions (session_id, status) VALUES ('sess_resched_2', 'CONSENTED')").run();
 
-      await mockDb.prepare(`
-        INSERT INTO interview_bookings (session_id, candidate_name, candidate_email, slot_date, slot_time, slot_display, status)
-        VALUES ('sess_resched_1', 'Candidate One', 'one@alfaaz.local', '2026-11-20', '11:00 AM', 'Nov 20, 11:00 AM', 'SCHEDULED')
-      `).run();
+      const futureDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
 
       await mockDb.prepare(`
         INSERT INTO interview_bookings (session_id, candidate_name, candidate_email, slot_date, slot_time, slot_display, status)
-        VALUES ('sess_resched_2', 'Candidate Two', 'two@alfaaz.local', '2026-11-20', '03:00 PM', 'Nov 20, 03:00 PM', 'SCHEDULED')
-      `).run();
+        VALUES ('sess_resched_1', 'Candidate One', 'one@alfaaz.local', ?, '11:00 AM', 'Future Slot, 11:00 AM', 'SCHEDULED')
+      `).bind(futureDate).run();
 
-      // Attempt to reschedule sess_resched_2 to Candidate One's slot (2026-11-20 11:00 AM)
+      await mockDb.prepare(`
+        INSERT INTO interview_bookings (session_id, candidate_name, candidate_email, slot_date, slot_time, slot_display, status)
+        VALUES ('sess_resched_2', 'Candidate Two', 'two@alfaaz.local', ?, '03:00 PM', 'Future Slot, 03:00 PM', 'SCHEDULED')
+      `).bind(futureDate).run();
+
+      // Attempt to reschedule sess_resched_2 to Candidate One's slot (11:00 AM)
       const res = await app.request('/recruit/research/sessions/sess_resched_2/reschedule', {
         method: 'POST',
         headers: {
@@ -560,7 +654,7 @@ describe('Real Route-Level D1 SQLite & R2 Integration Test Suite', () => {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          slot_date: '2026-11-20',
+          slot_date: futureDate,
           slot_time: '11:00 AM'
         })
       }, getTestEnv());

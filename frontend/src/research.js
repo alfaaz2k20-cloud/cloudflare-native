@@ -2,6 +2,8 @@
    ALFAAZ RECRUIT — RECRUITER RESEARCH VIEW CLIENT
    ========================================================================== */
 
+import './research.css';
+
 document.addEventListener('DOMContentLoaded', async () => {
     const token = localStorage.getItem('alfaaz_token');
     const userData = localStorage.getItem('alfaaz_user');
@@ -107,15 +109,15 @@ async function loadSessionsList(selectedStatus = '') {
 
       return `
       <tr class="border-b border-[var(--grid-border)] hover:bg-[#faf8f5] transition-colors">
-        <td class="p-4 text-sm font-medium text-[var(--text-primary)]">${window.escapeHtml(s.full_name || 'Anonymous Applicant')}</td>
-        <td class="p-4 text-xs text-[var(--text-secondary)]">${window.escapeHtml(s.email || '—')}</td>
-        <td class="p-4 text-xs text-[var(--text-secondary)]">${s.linkedin_url ? `<a href="${window.escapeHtml(s.linkedin_url.startsWith('http') ? s.linkedin_url : 'https://' + s.linkedin_url)}" target="_blank" rel="noopener noreferrer" class="text-[var(--accent-gold)] hover:underline inline-flex items-center gap-1" title="${window.escapeHtml(s.linkedin_url)}">Link &nearr;</a>` : '—'}</td>
-        <td class="p-4 text-xs">${bookingBadge}</td>
-        <td class="p-4 text-xs text-[var(--text-secondary)]">${s.created_at ? new Date(s.created_at).toLocaleString() : '—'}</td>
-        <td class="p-4 text-xs">
+        <td data-label="Applicant" class="p-4 text-sm font-medium text-[var(--text-primary)]">${window.escapeHtml(s.full_name || 'Anonymous Applicant')}</td>
+        <td data-label="Email" class="p-4 text-xs text-[var(--text-secondary)]">${window.escapeHtml(s.email || '—')}</td>
+        <td data-label="LinkedIn / CV" class="p-4 text-xs text-[var(--text-secondary)]">${s.linkedin_url ? `<a href="${window.escapeHtml(s.linkedin_url.startsWith('http') ? s.linkedin_url : 'https://' + s.linkedin_url)}" target="_blank" rel="noopener noreferrer" class="text-[var(--accent-gold)] hover:underline inline-flex items-center gap-1" title="${window.escapeHtml(s.linkedin_url)}">Link &nearr;</a>` : '—'}</td>
+        <td data-label="Interview" class="p-4 text-xs">${bookingBadge}</td>
+        <td data-label="Submitted" class="p-4 text-xs text-[var(--text-secondary)]">${s.created_at ? new Date(s.created_at).toLocaleString() : '—'}</td>
+        <td data-label="Status" class="p-4 text-xs">
           <span class="px-2 py-0.5 bg-[var(--bg-primary)] border border-[var(--grid-border)] text-[10px] uppercase tracking-wider">${s.status}</span>
         </td>
-        <td class="p-4 text-right">
+        <td class="p-4 text-right cell-action">
           <button class="view-session-btn action-btn" style="padding: 0.4rem 0.8rem; font-size: 10px; letter-spacing: 1.5px; min-height: 32px;" data-id="${s.session_id}">
             View Evidence &rarr;
           </button>
@@ -129,7 +131,7 @@ async function loadSessionsList(selectedStatus = '') {
       ${filterToolbar}
       <div class="panel p-0 overflow-hidden">
         <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
+          <table class="w-full text-left border-collapse research-responsive-table">
             <thead>
               <tr class="bg-[var(--bg-primary)] border-b border-[var(--grid-border)] text-[10px] uppercase tracking-wider text-[var(--text-secondary)] font-semibold">
                 <th class="p-4">Applicant Name</th>
@@ -213,6 +215,8 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
     const meta = data.metadata || {};
     const applicant = meta.applicant || {};
     const comparisons = data.measurement_comparisons || {};
+    const deterministicInterpretation = data.interpretation || {};
+    const withinPersonProfile = deterministicInterpretation.within_person_profile || {};
     
     const candidateName = window.escapeHtml(applicant.full_name || 'Candidate');
     const candidateEmail = window.escapeHtml(applicant.email || '—');
@@ -249,6 +253,27 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
     };
 
     const getDossierInterpretation = (d) => {
+      const deterministic = d.interpretation || null;
+      if (deterministic) {
+        const status = deterministic.cross_method_status;
+        if (deterministic.cross_method_interpretation) {
+          return window.escapeHtml(deterministic.cross_method_interpretation);
+        }
+        if (status === 'PARTIAL_GBA_EVIDENCE') {
+          const c = deterministic.coverage || {};
+          return `<span class="text-stone-500 italic">Partial GBA evidence: ${Number(c.usable_count || 0)} of ${Number(c.expected_count || 2)} intended core games are usable. Full cross-method interpretation is suppressed.</span>`;
+        }
+        if (status === 'DATA_QUALITY_LIMITED') {
+          return '<span class="text-stone-500 italic">Data-quality flags require human review before cross-method interpretation.</span>';
+        }
+        if (status === 'HISTORICAL_LIMITATION') {
+          return '<span class="text-stone-500 italic">Historical aggregation version; fourteen-core-game eligibility has not been newly verified.</span>';
+        }
+        if (status === 'LIMITED_EVIDENCE') {
+          return '<span class="text-stone-500 italic">Interpretation is limited by the available evidence. Use the structured human-review prompt rather than a profile conclusion.</span>';
+        }
+        return `<span class="text-stone-500 italic">${window.escapeHtml(deterministic.dimension_interpretation || 'Cross-method evidence is not available.')}</span>`;
+      }
       const sjtVal = (d.sjt && d.sjt.relative !== null && d.sjt.relative !== undefined) ? Number(d.sjt.relative) : null;
       const gameVal = (d.game_relative !== null && d.game_relative !== undefined)
         ? Number(d.game_relative)
@@ -377,8 +402,15 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
         const relDisp = relBadge(d.relationship);
         const confDisp = d.confidence || 'LIMITED';
         const safeName = window.escapeHtml(d.display_name || d.parameter);
+        const bandSummary = `SJT ${window.escapeHtml(d.sjt?.band || '—')} · GBA ${window.escapeHtml(d.games?.band || '—')}`;
+        const movement = d.rank_movement === null || d.rank_movement === undefined ? '—' : (d.rank_movement > 0 ? `+${d.rank_movement}` : String(d.rank_movement));
+        const rankSummary = d.rank_sjt === null || d.rank_sjt === undefined || d.rank_game === null || d.rank_game === undefined
+          ? 'Within-method ranks pending complete seven-dimension evidence'
+          : `Ranks: SJT ${d.rank_sjt} · GBA ${d.rank_game} · movement ${movement}`;
         const sjtRel = (d.sjt && d.sjt.relative !== null && d.sjt.relative !== undefined) ? d.sjt.relative.toFixed(2) : '—';
         const gameRel = (d.game_relative !== null && d.game_relative !== undefined) ? d.game_relative.toFixed(2) : ((d.games && d.games.relative !== null && d.games.relative !== undefined) ? d.games.relative.toFixed(2) : '—');
+        const coverage = d.coverage || d.games || {};
+        const coverageDisp = `${Number(coverage.usable_count || 0)} / ${Number(coverage.expected_count || coverage.total_count || 2)} usable`;
         const deltaDisp = (d.cross_method_delta !== null && d.cross_method_delta !== undefined) ? d.cross_method_delta.toFixed(2) : '—';
         const obs = window.escapeHtml(d.observed_behavior || '—');
         const interp = getDossierInterpretation(d);
@@ -390,26 +422,53 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
 
         return `
         <tr class="group border-b border-[var(--grid-border)] hover:bg-[#faf9f6] transition-colors">
-          <td scope="row" class="p-3 text-center font-mono text-xs font-semibold text-[var(--text-secondary)] w-12 min-w-[48px] max-w-[48px] sticky-col-rank bg-[var(--bg-secondary)] group-hover:bg-[#faf9f6] transition-colors">${rankNum}</td>
-          <td class="p-3 font-medium text-[var(--text-primary)] min-w-[200px] sticky-col-dim bg-[var(--bg-secondary)] group-hover:bg-[#faf9f6] transition-colors">
+          <td scope="row" data-label="Order" class="p-3 text-center font-mono text-xs font-semibold text-[var(--text-secondary)] w-12 min-w-[48px] max-w-[48px] sticky-col-rank bg-[var(--bg-secondary)] group-hover:bg-[#faf9f6] transition-colors">${rankNum}</td>
+          <td data-label="Dimension" class="p-3 font-medium text-[var(--text-primary)] min-w-[200px] sticky-col-dim bg-[var(--bg-secondary)] group-hover:bg-[#faf9f6] transition-colors cell-stack">
             <div>${safeName}</div>
+             <div class="text-[10px] text-[var(--accent-gold-text)] mt-0.5">${bandSummary}</div>
+             <div class="text-[10px] text-[var(--text-secondary)] mt-0.5">${rankSummary}</div>
             <div class="text-[10px] text-[var(--text-secondary)] mt-0.5 line-clamp-2" title="${obs}">${obs}</div>
           </td>
-          <td class="p-3 text-center font-mono text-xs ${sjtColStyle}">${sjtRel}</td>
-          <td class="p-3 text-center font-mono text-xs ${gameColStyle}">${gameRel}</td>
-          <td class="p-3 text-center font-mono text-xs ${deltaColStyle}">${deltaDisp}</td>
-          <td class="p-3 text-center text-xs whitespace-nowrap">${relDisp}</td>
-          <td class="p-3 text-center text-[10px] uppercase text-[var(--text-primary)] font-semibold whitespace-nowrap">${confDisp}</td>
-          <td class="p-3 text-xs text-[var(--text-primary)] leading-relaxed min-w-[280px]">${interp}</td>
+          <td data-label="SJT Rel" class="p-3 text-center font-mono text-xs ${sjtColStyle}">${sjtRel}</td>
+          <td data-label="Game Rel" class="p-3 text-center font-mono text-xs ${gameColStyle}">${gameRel}</td>
+          <td data-label="Core Coverage" class="p-3 text-center font-mono text-[10px] whitespace-nowrap">${coverageDisp}</td>
+          <td data-label="Delta" class="p-3 text-center font-mono text-xs ${deltaColStyle}">${deltaDisp}</td>
+          <td data-label="Relationship" class="p-3 text-center text-xs whitespace-nowrap">${relDisp}</td>
+          <td data-label="Confidence" class="p-3 text-center text-[10px] uppercase text-[var(--text-primary)] font-semibold whitespace-nowrap">${confDisp}</td>
+          <td data-label="Interpretation" class="p-3 text-xs text-[var(--text-primary)] leading-relaxed min-w-[280px] cell-stack">${interp}</td>
         </tr>
         `;
       }).join('');
     };
 
     const batteryVer = meta.battery_version === '2.0' ? 'V2 (14-Game Candidate Core)' : (meta.battery_version === '1.0' ? 'V1 (21-Game Historical Battery)' : (meta.battery_version || '2.0 (Candidate Core)'));
+    const coreCoverage = summary.core_game_coverage || meta.telemetry_summary?.core_game_coverage || {};
+    const coreCoverageDisp = `${Number(coreCoverage.usable_count || 0)} / ${Number(coreCoverage.expected_count || 14)} usable core games`;
     const taskRecords = data.task_records || [];
     const coreTasks = taskRecords.filter(t => t.battery_role === 'candidate_core' || (!t.battery_role && !['F3','A3','C3','E3','Q3','CR2','M3'].includes(t.game_id)));
     const bankTasks = taskRecords.filter(t => t.battery_role === 'research_bank' || (t.battery_role !== 'candidate_core' && ['F3','A3','C3','E3','Q3','CR2','M3'].includes(t.game_id)));
+    const interpretationByParameter = new Map((deterministicInterpretation.dimensions || []).map(item => [item.parameter, item]));
+    const humanReviewHtml = dims.map(d => {
+      const item = interpretationByParameter.get(d.parameter);
+      const prompt = item?.human_review_prompts?.[0];
+      return prompt ? `<li><strong>${window.escapeHtml(d.display_name || d.parameter)}:</strong> ${window.escapeHtml(prompt)}</li>` : '';
+    }).filter(Boolean).join('');
+    const pairObservationsHtml = (deterministicInterpretation.cross_parameter_observations || [])
+      .filter(item => item.status === 'AVAILABLE')
+      .map(item => `<li><strong>${window.escapeHtml((item.parameters || []).join(' + '))}:</strong> ${window.escapeHtml(item.work_pattern)} <span class="text-[var(--text-secondary)]">SJT ${window.escapeHtml((item.method_bands?.sjt || []).join(' / '))}; GBA ${window.escapeHtml((item.method_bands?.gba || []).join(' / '))}.</span><br><em>Review:</em> ${window.escapeHtml(item.human_review_prompt)}</li>`)
+      .join('');
+    const suppressedPairCount = (deterministicInterpretation.cross_parameter_observations || []).filter(item => item.status === 'SUPPRESSED_LIMITED_EVIDENCE' || item.status === 'HISTORICAL_LIMITATION').length;
+    const warmup = meta.warmup || { status: 'MISSING' };
+    const accessibilityModes = (meta.accessibility && Array.isArray(meta.accessibility.modes_enabled)) ? meta.accessibility.modes_enabled : [];
+    const warmupSummaryText = warmup.status === 'RECORDED'
+      ? `Recorded · ${window.escapeHtml(warmup.pointer_type || 'pointer')} / ${window.escapeHtml(warmup.viewport_class || 'viewport')}${warmup.tap_latency_baseline_ms !== null && warmup.tap_latency_baseline_ms !== undefined ? ` · ${warmup.tap_latency_baseline_ms} ms tap` : ''}${warmup.reading_dwell_baseline_ms !== null && warmup.reading_dwell_baseline_ms !== undefined ? ` · ${warmup.reading_dwell_baseline_ms} ms dwell` : ''}`
+      : 'Not recorded (context only)';
+    const accessibilitySummaryText = accessibilityModes.length > 0
+      ? accessibilityModes.map(m => window.escapeHtml(m)).join(', ')
+      : 'Standard display';
+    const profileSummaryHtml = withinPersonProfile.status === 'AVAILABLE'
+      ? `<p><strong>SJT top-two margin:</strong> ${Number(withinPersonProfile.sjt?.top_two_margin).toFixed(2)}. <strong>GBA top-two margin:</strong> ${Number(withinPersonProfile.gba?.top_two_margin).toFixed(2)}. ${window.escapeHtml(withinPersonProfile.rank_movement_note || '')}</p>`
+      : '<p class="text-[var(--text-secondary)] italic">A complete seven-dimension within-person profile is not available for both methods, so rank movement is suppressed.</p>';
 
     // Key Takeaways & Divergence summary metrics
     const validDeltas = dims
@@ -487,7 +546,7 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
           </h4>
         </div>
         <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs">
+          <table class="w-full text-left text-xs research-responsive-table">
             <thead class="bg-[var(--bg-primary)] text-[10px] uppercase tracking-wider text-[var(--text-secondary)] font-semibold border-b border-[var(--grid-border)]">
               <tr>
                 <th class="p-3">Activity</th>
@@ -502,10 +561,10 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
                 const dispText = t.status === 'NOT_DERIVED' ? '<span class="text-[var(--text-secondary)] italic">Unattempted &middot; Reserved in Research Bank</span>' : window.escapeHtml(t.display_text || '—');
                 return `
                 <tr class="border-b border-[var(--grid-border)] hover:bg-[#faf9f6] transition-colors">
-                  <td class="p-3 font-semibold text-[var(--text-primary)]">${t.game_id}: ${window.escapeHtml(t.game_name || t.game_id)}</td>
-                  <td class="p-3 text-[var(--text-secondary)]">${t.world_id}: ${window.escapeHtml(t.world_name || '')}</td>
-                  <td class="p-3"><span class="badge" style="font-size:10px; ${statusBg}">${t.status}</span></td>
-                  <td class="p-3 text-[var(--text-primary)] leading-relaxed">${dispText}</td>
+                  <td data-label="Activity" class="p-3 font-semibold text-[var(--text-primary)]">${t.game_id}: ${window.escapeHtml(t.game_name || t.game_id)}</td>
+                  <td data-label="World" class="p-3 text-[var(--text-secondary)]">${t.world_id}: ${window.escapeHtml(t.world_name || '')}</td>
+                  <td data-label="Status" class="p-3"><span class="badge" style="font-size:10px; ${statusBg}">${t.status}</span></td>
+                  <td data-label="Observation" class="p-3 text-[var(--text-primary)] leading-relaxed cell-stack">${dispText}</td>
                 </tr>
                 `;
               }).join('')}
@@ -542,6 +601,17 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
         <div><span class="data-label">Session Duration</span><div class="text-xs text-[var(--text-primary)]">${durationMin}</div></div>
         <div><span class="data-label">Battery Version</span><span class="badge" style="font-size:10px; background:var(--bg-primary); color:var(--text-primary); border:1px solid var(--grid-border);">${batteryVer}</span></div>
       </div>
+      <div class="mt-4 pt-3 border-t border-[var(--grid-border)] grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <div>
+          <span class="data-label" style="margin-bottom: 0.25rem;">Warm-up &amp; Device Context</span>
+          <div class="text-[var(--text-primary)]">${warmupSummaryText}</div>
+          <div class="text-[10px] text-[var(--text-secondary)] mt-0.5">Session context only; not applied as a game-score adjustment.</div>
+        </div>
+        <div>
+          <span class="data-label" style="margin-bottom: 0.25rem;">Accessibility Accommodations</span>
+          <div class="text-[var(--text-primary)]">${accessibilitySummaryText}</div>
+        </div>
+      </div>
       ${booking ? `
       <div class="mt-4 pt-3 border-t border-[var(--grid-border)] flex flex-wrap items-center justify-between gap-3 text-xs bg-[var(--bg-primary)] p-3 border border-[var(--grid-border)]">
         <div class="flex items-center gap-2 text-[var(--accent-green-text)]">
@@ -571,6 +641,8 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
       <strong class="text-[var(--accent-gold-text)] uppercase tracking-wider block mb-1">Psychometric Safeguard Notice:</strong>
       This dossier provides a <em>provisional within-person relative profile</em> for exploratory human review only. It reflects the relative emphasis among dimensions for this candidate, NOT normative trait scores, clinical evaluation, or automated hiring decisions. Cross-method convergence is exploratory; empirical normative calibration is pending.
       <div class="mt-2 text-[11px] text-[var(--text-secondary)] italic">${meta.safeguards?.sjt_emphasis_note || "Relative emphasis in this SJT's trade-offs: higher / middle / lower."}</div>
+       <div class="mt-2 text-[11px] text-[var(--text-secondary)]"><strong class="text-[var(--text-primary)]">Usable core-game evidence:</strong> ${coreCoverageDisp}. Session completion and GBA coverage are separate.</div>
+       ${summary.historical_limitation ? `<div class="mt-2 text-[11px] text-[var(--accent-gold-text)]">${window.escapeHtml(summary.historical_limitation)}</div>` : ''}
     </div>
 
     <!-- Key Observations & Method Triangulation Card -->
@@ -623,13 +695,14 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
       </div>
       <div class="panel p-0 overflow-hidden mb-5">
         <div class="overflow-x-auto max-h-[600px]">
-          <table id="dimensionTable" class="w-full text-left text-sm border-collapse">
+          <table id="dimensionTable" class="w-full text-left text-sm border-collapse research-responsive-table">
             <thead class="bg-[var(--bg-primary)] text-xs uppercase tracking-wider text-[var(--text-secondary)] select-none border-b border-[var(--grid-border)]">
               <tr>
                 <th scope="col" class="p-3 text-center w-12 min-w-[48px] max-w-[48px] sticky-th bg-[var(--bg-primary)] sticky-col-rank sticky-th-corner">#</th>
                 <th scope="col" class="p-3 sticky-th bg-[var(--bg-primary)] sticky-col-dim">Dimension &amp; Observed Context</th>
                 <th scope="col" id="thSjt" class="p-3 text-center cursor-pointer hover:bg-[#eae6dc] transition-colors sticky-th bg-[var(--bg-primary)]" title="Click to rank by SJT" aria-sort="${activeSortMode === 'sjt' ? 'descending' : 'none'}" aria-label="Rank by Written Situational Trade-offs">SJT Rel <span id="thSjtArrow">${activeSortMode === 'sjt' ? '&darr;' : ''}</span></th>
                 <th scope="col" id="thGame" class="p-3 text-center cursor-pointer hover:bg-[#eae6dc] transition-colors sticky-th bg-[var(--bg-primary)]" title="Click to rank by Game" aria-sort="${activeSortMode === 'game' ? 'descending' : 'none'}" aria-label="Rank by Practical Hands-On Game Performance">Game Rel <span id="thGameArrow">${activeSortMode === 'game' ? '&darr;' : ''}</span></th>
+                 <th scope="col" class="p-3 text-center sticky-th bg-[var(--bg-primary)]">Core Coverage</th>
                 <th scope="col" id="thDelta" class="p-3 text-center cursor-pointer hover:bg-[#eae6dc] transition-colors sticky-th bg-[var(--bg-primary)]" title="Click to rank by Delta" aria-sort="${activeSortMode === 'delta' ? 'descending' : 'none'}" aria-label="Rank by Largest Difference Between Words and Actions">Delta <span id="thDeltaArrow">${activeSortMode === 'delta' ? '&darr;' : ''}</span></th>
                 <th scope="col" class="p-3 text-center sticky-th bg-[var(--bg-primary)]">Relationship</th>
                 <th scope="col" class="p-3 text-center sticky-th bg-[var(--bg-primary)]">Confidence</th>
@@ -647,9 +720,30 @@ async function loadSessionDetail(sessionId, forceRecompute = false) {
       </div>
     </div>
 
+    <details class="panel p-5 mb-6 text-xs" open>
+      <summary class="font-semibold text-xs uppercase tracking-widest text-[var(--accent-gold-text)] cursor-pointer">3. Deterministic human-review guide</summary>
+      <div class="mt-3 pt-3 border-t border-[var(--grid-border)] space-y-4 leading-relaxed">
+        <p class="text-[var(--text-secondary)]">Interpretation version ${window.escapeHtml(deterministicInterpretation.interpretation_version || 'not available')}. Signed gap uses SJT relative minus GBA relative. Confidence labels describe current evidence sufficiency, not psychometric reliability.</p>
+        <div>
+          <h4 class="text-[10px] uppercase tracking-wider text-[var(--text-secondary)] font-semibold mb-1">Structured interview prompts</h4>
+          <ul class="list-disc pl-5 space-y-1">${humanReviewHtml || '<li>No dimension-specific prompt is available until evidence is derived.</li>'}</ul>
+        </div>
+        <div>
+          <h4 class="text-[10px] uppercase tracking-wider text-[var(--text-secondary)] font-semibold mb-1">Within-person profile</h4>
+          ${profileSummaryHtml}
+        </div>
+        <div>
+          <h4 class="text-[10px] uppercase tracking-wider text-[var(--text-secondary)] font-semibold mb-1">Within-person cross-parameter observations</h4>
+          ${pairObservationsHtml ? `<ul class="list-disc pl-5 space-y-1">${pairObservationsHtml}</ul>` : '<p class="text-[var(--text-secondary)] italic">Suppressed until both dimensions have full intended core-game coverage and usable cross-method evidence.</p>'}
+          ${suppressedPairCount ? `<p class="mt-2 text-[var(--text-secondary)] italic">${suppressedPairCount} pair narratives are suppressed because of limited evidence or data-quality concerns.</p>` : ''}
+        </div>
+        <p class="text-[10px] text-[var(--text-secondary)] italic">These observations are not correlations, causal claims, personality types, role assignments, or cross-candidate rankings.</p>
+      </div>
+    </details>
+
     <div class="mb-6">
-      <div class="flex justify-between items-baseline mb-3">
-        <h3 class="text-xs font-semibold tracking-widest uppercase text-[var(--accent-gold)]">3. Interactive Activity Behavioral Records</h3>
+      <div class="flex justify-between items-baseline mb-3 flex-wrap gap-2">
+        <h3 class="text-xs font-semibold tracking-widest uppercase text-[var(--accent-gold)]">4. Interactive Activity Behavioral Records</h3>
         <span class="text-xs text-[var(--text-secondary)]">${data.task_records_statement || 'Descriptive task counts; not a score.'}</span>
       </div>
       ${renderTaskTable(coreTasks, 'Core Battery', 'background:#eaf5ea; color:#1e6624; border:1px solid #bce0bc;')}
@@ -869,6 +963,8 @@ async function openInterviewSettingsModal() {
 
     document.getElementById('cancelSettingsBtn')?.addEventListener('click', () => modal.remove());
     document.getElementById('saveSettingsBtn')?.addEventListener('click', async () => {
+      const saveBtn = document.getElementById('saveSettingsBtn');
+      const feedback = document.getElementById('settingsFeedback');
       const rawSlots = document.getElementById('settingsSlotsInput').value;
       const slots = rawSlots.split(',').map(s => s.trim()).filter(Boolean);
       if (slots.length === 0) {
@@ -878,8 +974,6 @@ async function openInterviewSettingsModal() {
       }
       const checkedDays = Array.from(document.querySelectorAll('input[name="skipDayCheck"]:checked')).map(cb => cb.value);
 
-      const saveBtn = document.getElementById('saveSettingsBtn');
-      const feedback = document.getElementById('settingsFeedback');
       saveBtn.disabled = true;
       saveBtn.innerText = 'Saving...';
 
@@ -1007,6 +1101,8 @@ async function openRescheduleModal(sessionId, applicant, currentBooking) {
 
     document.getElementById('cancelRescheduleBtn')?.addEventListener('click', () => modal.remove());
     document.getElementById('confirmRescheduleBtn')?.addEventListener('click', async () => {
+      const confirmBtn = document.getElementById('confirmRescheduleBtn');
+      const feedback = document.getElementById('rescheduleFeedback');
       const selectedVal = document.getElementById('openSlotSelect').value;
       const customDate = document.getElementById('customDateInput').value;
       const customTime = document.getElementById('customTimeInput').value;
@@ -1029,8 +1125,6 @@ async function openRescheduleModal(sessionId, applicant, currentBooking) {
         return;
       }
 
-      const confirmBtn = document.getElementById('confirmRescheduleBtn');
-      const feedback = document.getElementById('rescheduleFeedback');
       confirmBtn.disabled = true;
       confirmBtn.innerText = 'Updating...';
 

@@ -4,7 +4,17 @@ import { requireAdmin } from '../middleware/auth';
 import { getSessionTaskRecords, DOSSIER_STATEMENT, LOCKED_GAMES } from '../services/descriptive_task_record';
 import { getEmailProvider } from '../notifications/email';
 import { extractSessionFeatures } from '../services/features';
-import { integrateSessionEvidence, PARAM_MINIGAMES, CANDIDATE_CORE_MINIGAMES } from '../services/evidence';
+import {
+  integrateSessionEvidence,
+  PARAM_MINIGAMES,
+  CANDIDATE_CORE_MINIGAMES,
+  CANDIDATE_CORE_GAME_IDS,
+  CORE_EVIDENCE_SCORING_VERSION,
+  computeRelativeBand,
+  getCoreGameIds,
+  summarizeCoreGameCoverage
+} from '../services/evidence';
+import { buildInterpretation } from '../services/interpretation';
 import { validateInterviewSlot } from '../services/interview';
 
 const researchRouter = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -160,12 +170,16 @@ researchRouter.get('/sessions/:session_id', async (c) => {
 
   // Check existing evidence
   let evidenceList = (await c.env.DB.prepare('SELECT * FROM evidence WHERE session_id = ? AND is_superseded = 0').bind(sessionId).all<any>()).results || [];
+  const hasLegacyEvidence = evidenceList.some((e: any) => e.scoring_version && e.scoring_version !== CORE_EVIDENCE_SCORING_VERSION);
 
-  const needsRecompute = forceRecompute || evidenceList.length === 0 || (
+  // Do not silently rewrite historical evidence under the core-14 rule when a
+  // recruiter merely opens a dossier. Explicit recomputation uses the existing
+  // versioning mechanism and retains the prior record as superseded history.
+  const needsRecompute = forceRecompute || evidenceList.length === 0 || (!hasLegacyEvidence && (
     session.status === 'COMPLETE' &&
     eventsCount > 0 &&
     evidenceList.every((e: any) => e.game_raw === null)
-  );
+  ));
 
   if (needsRecompute) {
     try {
@@ -178,10 +192,14 @@ researchRouter.get('/sessions/:session_id', async (c) => {
 
   const identity = await c.env.DB.prepare('SELECT * FROM applicant_identities WHERE session_id = ?').bind(sessionId).first<any>();
   const consent = await c.env.DB.prepare('SELECT * FROM consent_records WHERE session_id = ?').bind(sessionId).first<any>();
+  const accessibilityRow = await c.env.DB.prepare('SELECT modes_enabled_json, updated_at FROM accessibility_profiles WHERE session_id = ?').bind(sessionId).first<any>();
+  const warmupRow = await c.env.DB.prepare('SELECT tap_latency_baseline_ms, movement_speed_baseline, reading_dwell_baseline_ms, pointer_type, viewport_class, created_at FROM warmup_baselines WHERE session_id = ?').bind(sessionId).first<any>();
   const booking = await c.env.DB.prepare('SELECT * FROM interview_bookings WHERE session_id = ?').bind(sessionId).first<any>();
   const flags = (await c.env.DB.prepare('SELECT * FROM data_quality_flags WHERE session_id = ?').bind(sessionId).all<any>()).results || [];
   const features = (await c.env.DB.prepare('SELECT * FROM features WHERE session_id = ?').bind(sessionId).all<any>()).results || [];
   const gameScores = (await c.env.DB.prepare('SELECT * FROM game_scores WHERE session_id = ?').bind(sessionId).all<any>()).results || [];
+  const telemetryGames = (await c.env.DB.prepare('SELECT DISTINCT mini_game FROM telemetry_events WHERE session_id = ? AND mini_game IS NOT NULL').bind(sessionId).all<{ mini_game: string }>()).results || [];
+  const telemetryGameIds = telemetryGames.map(row => row.mini_game);
 
   const gameScoresById: Record<string, any> = {};
   for (const gs of gameScores) {
@@ -224,7 +242,9 @@ researchRouter.get('/sessions/:session_id', async (c) => {
       consistency: ev.consistency,
       relationship: ev.relationship,
       confidence: ev.confidence,
-      observed_behavior: ev.observed_behavior_summary
+      observed_behavior: ev.observed_behavior_summary,
+      scoring_version: ev.scoring_version,
+      evidence_version: ev.version
     };
   }
 
@@ -232,11 +252,7 @@ researchRouter.get('/sessions/:session_id', async (c) => {
   const dimensions: any[] = [];
   for (const paramName of Object.keys(PARAM_MINIGAMES)) {
     const ev = evidenceList.find((e: any) => e.parameter === paramName);
-    const gameIds = PARAM_MINIGAMES[paramName];
-    const usableCount = gameIds.filter(gid => {
-      const gs = gameScoresById[gid];
-      return gs && gs.status === 'USABLE' && gs.relative_score !== null;
-    }).length;
+    const coverage = summarizeCoreGameCoverage(paramName, gameScores, telemetryGameIds);
 
     dimensions.push({
       parameter: paramName,
@@ -258,12 +274,15 @@ researchRouter.get('/sessions/:session_id', async (c) => {
         span: ev?.game_span ?? null,
         num: ev?.game_num ?? null,
         relative: ev?.game_relative ?? null,
-        band: ev?.game_band ?? null,
+        band: ev?.game_band ?? (ev?.game_relative !== null && ev?.game_relative !== undefined ? computeRelativeBand(Number(ev.game_relative)) : null),
+        band_source: ev?.game_band ? 'stored' : (ev?.game_relative !== null && ev?.game_relative !== undefined ? 'derived_on_read' : null),
         observation_count: ev?.game_observation_count ?? 0,
         consistency: ev?.consistency || 'INSUFFICIENT',
         consistency_spread: ev?.game_consistency_spread ?? null,
-        usable_count: usableCount,
-        total_count: CANDIDATE_CORE_MINIGAMES[paramName] ? CANDIDATE_CORE_MINIGAMES[paramName].length : gameIds.length
+        usable_count: coverage.usable_count,
+        total_count: coverage.expected_count,
+        received_telemetry_count: coverage.received_telemetry_count,
+        derived_result_count: coverage.derived_result_count
       },
       game_relative: ev?.game_relative ?? null,
       cross_method_delta: ev?.cross_method_delta ?? null,
@@ -274,29 +293,33 @@ researchRouter.get('/sessions/:session_id', async (c) => {
       },
       relationship: ev?.relationship || 'NOT_AVAILABLE',
       confidence: ev?.confidence || 'LIMITED',
-      observed_behavior: ev?.observed_behavior_summary || 'No data.'
+      observed_behavior: ev?.observed_behavior_summary || 'No data.',
+      coverage,
+      scoring_version: ev?.scoring_version || null,
+      evidence_version: ev?.version ?? null
     });
   }
 
-  // Compute multi-mode ranks across dimensions
-  const sortedBySjt = [...dimensions].sort((a, b) => {
-    const aVal = a.sjt?.relative !== null ? a.sjt.relative : -999;
-    const bVal = b.sjt?.relative !== null ? b.sjt.relative : -999;
-    return bVal - aVal;
-  });
-  sortedBySjt.forEach((d, idx) => {
-    d.rank_sjt = d.sjt?.relative !== null ? idx + 1 : null;
-  });
+  const interpretation = buildInterpretation(dimensions.map(dimension => ({
+    parameter: dimension.parameter,
+    display_name: dimension.display_name,
+    sjt_relative: dimension.sjt.relative,
+    sjt_band: dimension.sjt.band,
+    gba_relative: dimension.game_relative,
+    gba_band: dimension.games.band,
+    relationship: dimension.relationship,
+    confidence: dimension.confidence,
+    coverage: { usable_count: dimension.coverage.usable_count, expected_count: dimension.coverage.expected_count },
+    data_quality_flags: flags.map((flag: any) => flag.flag),
+    scoring_version: dimension.scoring_version,
+    evidence_version: dimension.evidence_version
+  })));
+  const interpretationByParameter = new Map(interpretation.dimensions.map(item => [item.parameter, item]));
+  for (const dimension of dimensions) {
+    dimension.interpretation = interpretationByParameter.get(dimension.parameter) || null;
+  }
 
-  const sortedByGame = [...dimensions].sort((a, b) => {
-    const aVal = a.game_relative !== null ? a.game_relative : -999;
-    const bVal = b.game_relative !== null ? b.game_relative : -999;
-    return bVal - aVal;
-  });
-  sortedByGame.forEach((d, idx) => {
-    d.rank_game = d.game_relative !== null ? idx + 1 : null;
-  });
-
+  // Compute delta rank and legacy display rank across dimensions
   const sortedByDelta = [...dimensions].sort((a, b) => {
     const aVal = a.cross_method_delta !== null ? a.cross_method_delta : -999;
     const bVal = b.cross_method_delta !== null ? b.cross_method_delta : -999;
@@ -319,9 +342,19 @@ researchRouter.get('/sessions/:session_id', async (c) => {
     dimensions.forEach((d) => { d.rank = null; });
   }
 
+  // Presentation-only standard competition ranks and movements. These replace
+  // positional display ranks without changing assessment values or ordering.
+  const withinProfile = interpretation.within_person_profile;
+  for (const dimension of dimensions) {
+    dimension.rank_sjt = withinProfile.sjt.ranks[dimension.parameter] ?? null;
+    dimension.rank_game = withinProfile.gba.ranks[dimension.parameter] ?? null;
+    dimension.rank_movement = withinProfile.rank_movement[dimension.parameter] ?? null;
+  }
+
   // Measurement comparisons
   const measurementComparisons: Record<string, any> = {};
-  for (const [parameter, gameIds] of Object.entries(PARAM_MINIGAMES)) {
+  for (const parameter of Object.keys(PARAM_MINIGAMES)) {
+    const gameIds = getCoreGameIds(parameter);
     const gameMeasures = [];
     for (const gameId of gameIds) {
       const gFeatures = featuresByGame[gameId] || [];
@@ -356,10 +389,50 @@ researchRouter.get('/sessions/:session_id', async (c) => {
     }
   }
 
-  const profileCompleteness = evidenceList[0]?.profile_completeness || 'INSUFFICIENT';
+  const coreCoverage = {
+    usable_count: gameScores.filter((score: any) => CANDIDATE_CORE_GAME_IDS.includes(score.game_id) && score.status === 'USABLE' && score.relative_score !== null).length,
+    expected_count: CANDIDATE_CORE_GAME_IDS.length,
+    received_telemetry_count: new Set(telemetryGameIds.filter(gameId => CANDIDATE_CORE_GAME_IDS.includes(gameId))).size,
+    derived_result_count: gameScores.filter((score: any) => CANDIDATE_CORE_GAME_IDS.includes(score.game_id)).length
+  };
+  const legacyEvidence = evidenceList.some((e: any) => e.scoring_version && e.scoring_version !== CORE_EVIDENCE_SCORING_VERSION);
+
+  const allSjtComplete = dimensions.length === 7 && dimensions.every(d => d.sjt.relative !== null);
+  const allGbaComplete = dimensions.length === 7 && dimensions.every(d => d.coverage.usable_count === d.coverage.expected_count);
+  const profileCompleteness = (allSjtComplete && allGbaComplete)
+    ? 'COMPLETE'
+    : ((hasAnySjt || coreCoverage.usable_count > 0) ? 'PARTIAL' : 'INSUFFICIENT');
+
+  let accessibilityModes: string[] = [];
+  if (accessibilityRow?.modes_enabled_json) {
+    try {
+      const parsed = JSON.parse(accessibilityRow.modes_enabled_json);
+      if (Array.isArray(parsed)) accessibilityModes = parsed.map(String);
+    } catch {}
+  }
+
+  const warmupContext = warmupRow ? {
+    status: 'RECORDED',
+    tap_latency_baseline_ms: warmupRow.tap_latency_baseline_ms !== null && warmupRow.tap_latency_baseline_ms !== undefined ? Number(Number(warmupRow.tap_latency_baseline_ms).toFixed(1)) : null,
+    reading_dwell_baseline_ms: warmupRow.reading_dwell_baseline_ms !== null && warmupRow.reading_dwell_baseline_ms !== undefined ? Number(Number(warmupRow.reading_dwell_baseline_ms).toFixed(1)) : null,
+    movement_speed_baseline: warmupRow.movement_speed_baseline !== null && warmupRow.movement_speed_baseline !== undefined ? Number(warmupRow.movement_speed_baseline) : null,
+    pointer_type: warmupRow.pointer_type || null,
+    viewport_class: warmupRow.viewport_class || null,
+    recorded_at: warmupRow.created_at || null,
+    used_in_game_scoring: false
+  } : {
+    status: 'MISSING',
+    tap_latency_baseline_ms: null,
+    reading_dwell_baseline_ms: null,
+    movement_speed_baseline: null,
+    pointer_type: null,
+    viewport_class: null,
+    recorded_at: null,
+    used_in_game_scoring: false
+  };
 
   const profileSummary = {
-    model_id: 'game_sjt_scoring_v1',
+    model_id: CORE_EVIDENCE_SCORING_VERSION,
     model_version: '1.0',
     completeness: profileCompleteness,
     calibration_status: 'UNCALIBRATED',
@@ -368,7 +441,11 @@ researchRouter.get('/sessions/:session_id', async (c) => {
       statement: 'Provisional within-person relative profile for exploratory human review only. Not validated for selection, hiring, or comparative ranking.',
       overall_score_allowed: false,
       normative_ranking_allowed: false
-    }
+    },
+    core_game_coverage: coreCoverage,
+    historical_limitation: legacyEvidence
+      ? 'This evidence was calculated under an earlier aggregation version. Its fourteen-core-game eligibility has not been newly verified.'
+      : null
   };
 
   const candidateCoreGames = Object.values(CANDIDATE_CORE_MINIGAMES).flat();
@@ -394,13 +471,18 @@ researchRouter.get('/sessions/:session_id', async (c) => {
     metadata: {
       session_id: session.session_id,
       status: session.status,
-      battery_version: '2.0',
+      battery_version: legacyEvidence ? '1.0' : '2.0',
       expected_candidate_game_count: 14,
       candidate_core_games: candidateCoreGames,
       research_bank_games: researchBankGames,
       created_at: session.created_at,
       completed_at: session.completed_at,
       duration_minutes: durationMinutes,
+      warmup: warmupContext,
+      accessibility: {
+        modes_enabled: accessibilityModes,
+        updated_at: accessibilityRow?.updated_at || null
+      },
       applicant: {
         full_name: identity ? identity.full_name : null,
         email: identity ? identity.email : null,
@@ -420,7 +502,8 @@ researchRouter.get('/sessions/:session_id', async (c) => {
         confirmed_18_plus: consent ? Boolean(consent.confirmed_18_plus) : true
       },
       telemetry_summary: {
-        total_events: eventsCount
+        total_events: eventsCount,
+        core_game_coverage: coreCoverage
       },
       safeguards: {
         banner: 'Research evidence view. Not validated. Not for selection decisions.',
@@ -431,6 +514,7 @@ researchRouter.get('/sessions/:session_id', async (c) => {
     profile_summary: profileSummary,
     dimensions,
     evidence_by_parameter: evidenceDict,
+    interpretation,
     measurement_comparisons: measurementComparisons,
     psychometric_status: {
       calibration_status: 'UNCALIBRATED',

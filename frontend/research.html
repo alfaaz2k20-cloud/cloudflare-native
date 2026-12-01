@@ -6,85 +6,8 @@
   <link rel="icon" href="/images/favicon.ico" type="image/x-icon">
   <title>ALFAAZ COLLECTIVE — Recruiter Research View</title>
 
-  <script src="https://cdn.tailwindcss.com" defer></script>
-  <script src="https://unpkg.com/lucide@1.66.0/dist/umd/lucide.min.js" defer></script>
   <link rel="stylesheet" href="global.css">
   <script type="module" src="global.js"></script>
-
-  <style>
-    .admin-container { max-width: 1240px; margin: 0 auto; padding: 0 2rem 4rem; }
-    .header {
-      font-family: var(--font-heading);
-      font-size: 2.2rem;
-      letter-spacing: 1px;
-      color: var(--text-primary);
-      border-bottom: 1px solid var(--grid-border);
-      padding-bottom: 1rem;
-      margin-bottom: 1.5rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      flex-wrap: wrap;
-      gap: 1rem;
-      margin-top: 6rem;
-    }
-    .research-banner {
-      background: var(--bg-secondary);
-      border: 1px solid var(--accent-gold);
-      border-left: 4px solid var(--accent-gold);
-      padding: 1.25rem 1.75rem;
-      box-shadow: var(--shadow-base);
-    }
-    .param-card {
-      background: var(--bg-secondary);
-      border: 1px solid var(--grid-border);
-      padding: 1.5rem;
-      transition: all 0.2s ease;
-    }
-    .badge-neutral {
-      display: inline-block;
-      padding: 0.2rem 0.6rem;
-      font-size: 10px;
-      letter-spacing: 1.5px;
-      text-transform: uppercase;
-      background: var(--bg-primary);
-      color: var(--text-primary);
-      border: 1px solid var(--grid-border);
-      font-weight: 500;
-    }
-    .sticky-th {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-    }
-    .sticky-col-rank {
-      position: sticky;
-      left: 0;
-      width: 48px;
-      min-width: 48px;
-      max-width: 48px;
-      z-index: 10;
-    }
-    .sticky-col-dim {
-      position: sticky;
-      left: 48px;
-      z-index: 10;
-    }
-    .sticky-th-corner {
-      position: sticky;
-      top: 0;
-      z-index: 30;
-    }
-    .compact-table td, .compact-table th {
-      padding: 0.4rem 0.6rem !important;
-      font-size: 0.8rem !important;
-    }
-    @media (max-width: 768px) {
-      .admin-container { padding: 0 1rem 3rem; }
-      .header { margin-top: 5rem; font-size: 1.8rem; }
-      nav { padding: 0.85rem 1rem !important; }
-    }
-  </style>
 </head>
 <body class="selection:bg-amber-900 selection:text-white bg-[var(--bg-primary)] min-h-screen">
   <!-- Branded Curatorial Nav matching Admin Suite & Dashboard -->
@@ -122,7 +45,11 @@
     <!-- Mandatory Research Safeguard Banner -->
     <div class="research-banner flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6">
       <div class="flex items-center gap-3">
-        <i data-lucide="shield-alert" class="w-5 h-5 text-[var(--accent-gold)] flex-shrink-0"></i>
+        <svg class="w-5 h-5 text-[var(--accent-gold)] flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <path d="M12 8v4"></path>
+          <path d="M12 16h.01"></path>
+        </svg>
         <div>
           <strong class="uppercase tracking-wider text-xs text-[var(--text-primary)]">Research Evidence View:</strong>
           <span class="text-xs text-[var(--text-secondary)] ml-1">Within-person exploratory profile for human decision-making only. Not validated for automated ranking, scoring, or selection.</span>

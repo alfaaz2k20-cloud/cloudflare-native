@@ -1,3 +1,5 @@
+import { isCandidateCoreMiniGame } from './evidence';
+
 export const DOSSIER_STATEMENT = "Descriptive task counts; not a score, not norm-referenced, and not a basis for automated decisions.";
 
 export const LOCKED_GAMES = [
@@ -47,7 +49,7 @@ export async function getSessionTaskRecords(db: D1Database, sessionId: string): 
   return LOCKED_GAMES.map(g => {
     const sc = scoresMap[g.game_id];
     const evCount = eventCountMap[g.game_id] || 0;
-    const isCandidateCore = ["F1", "F2", "A1", "A2", "C1", "C2", "E1", "E2", "Q1", "Q2", "CR1", "CR3", "M1", "M2"].includes(g.game_id);
+    const isCandidateCore = isCandidateCoreMiniGame(g.game_id);
     const hasEvents = evCount > 0;
     const gateStatus = hasEvents ? "RECORDED" : "NOT_DERIVED";
 

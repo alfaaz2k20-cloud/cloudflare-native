@@ -238,13 +238,15 @@ describe('Telemetry & Evidence Engine', () => {
       // Past date
       expect((await validateInterviewSlot(db, '2020-01-01', '11:00 AM')).error).toContain('cannot be in the past');
 
+      const futureDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+
       // Unoffered time
-      expect((await validateInterviewSlot(db, '2026-12-01', '01:00 AM')).error).toContain('not an offered interview time');
+      expect((await validateInterviewSlot(db, futureDate, '01:00 AM')).error).toContain('not an offered interview time');
 
       // Valid offered future slot
-      const res = await validateInterviewSlot(db, '2026-12-01', '11:00 AM', 'Dec 1 at 11:00 AM');
+      const res = await validateInterviewSlot(db, futureDate, '11:00 AM', 'Future Slot at 11:00 AM');
       expect(res.valid).toBe(true);
-      expect(res.slotDisplay).toBe('Dec 1 at 11:00 AM');
+      expect(res.slotDisplay).toBe('Future Slot at 11:00 AM');
     });
   });
 });

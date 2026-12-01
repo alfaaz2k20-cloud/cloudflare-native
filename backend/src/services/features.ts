@@ -1,4 +1,4 @@
-import { GAME_BOUNDS } from './evidence';
+import { CANDIDATE_CORE_GAME_IDS, CORE_EVIDENCE_SCORING_VERSION, GAME_BOUNDS, isCandidateCoreMiniGame } from './evidence';
 
 export interface ExtractedFeature {
   session_id: string;
@@ -49,9 +49,14 @@ export async function extractSessionFeatures(db: D1Database, sessionId: string):
   }
 
   // Defer clearing previous features into the final atomic batch to protect against mid-flight failure
+  // Do not erase retained research-bank derivations when a candidate record is
+  // recomputed. Candidate extraction owns only the fourteen core identifiers.
+  const corePlaceholders = CANDIDATE_CORE_GAME_IDS.map(() => '?').join(', ');
   const deleteStmts: D1PreparedStatement[] = [
-    db.prepare("DELETE FROM features WHERE session_id = ?").bind(sessionId),
-    db.prepare("DELETE FROM game_scores WHERE session_id = ?").bind(sessionId)
+    db.prepare(`DELETE FROM features WHERE session_id = ? AND mini_game IN (${corePlaceholders})`)
+      .bind(sessionId, ...CANDIDATE_CORE_GAME_IDS),
+    db.prepare(`DELETE FROM game_scores WHERE session_id = ? AND game_id IN (${corePlaceholders})`)
+      .bind(sessionId, ...CANDIDATE_CORE_GAME_IDS)
   ];
 
   const featureInserts: D1PreparedStatement[] = [];
@@ -205,6 +210,10 @@ export async function extractSessionFeatures(db: D1Database, sessionId: string):
   ]);
 
   for (const [mg, evs] of Object.entries(mgEvents)) {
+    // Research-bank telemetry remains retained in telemetry_events. It is not
+    // derived into candidate feature or game-score evidence in the 14-game
+    // battery. The definitions below remain available for future research.
+    if (!isCandidateCoreMiniGame(mg)) continue;
     const param = GAME_TO_PARAM[mg];
     if (!param) continue;
 
@@ -391,7 +400,10 @@ export async function extractSessionFeatures(db: D1Database, sessionId: string):
       for (const ev of evs) {
         if (['optional_resource_viewed', 'alcove_explored', 'alcove_inspected'].includes(ev.action)) {
           const d = parseEvData(ev);
-          const resId = d.resource_id || d.alcove_id || `${d.stimulus_id}_res`;
+          const rawResId = d.resource_id || d.alcove_id;
+          const resId = rawResId
+            ? (d.stimulus_id ? `${d.stimulus_id}:${rawResId}` : String(rawResId))
+            : (d.stimulus_id ? `${d.stimulus_id}_res` : null);
           if (resId) viewed.add(String(resId));
         }
       }
@@ -507,10 +519,10 @@ export async function extractSessionFeatures(db: D1Database, sessionId: string):
           session_id, game_id, parameter, raw_score, min_score, max_score, span,
           num, relative_score, band, status, task_def_version, scoring_version,
           observation_count, flags_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2.0', 'game_sjt_scoring_v1', ?, '[]')
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2.0', ?, ?, '[]')
       `).bind(
         sessionId, mg, param, rawScore, bounds.min, bounds.max, span,
-        num, relativeScore, band, status, obsCount
+        num, relativeScore, band, status, CORE_EVIDENCE_SCORING_VERSION, obsCount
       )
     );
 

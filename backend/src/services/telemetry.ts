@@ -1,3 +1,5 @@
+import { isKnownMiniGame } from './evidence';
+
 export class TelemetryCapReachedException extends Error {
   constructor(message: string = "events_cap_reached") {
     super(message);
@@ -78,6 +80,21 @@ export async function ingestTelemetryBatch(
     flaggedScopes.add(r.scope);
   }
 
+  const hasUnsupportedCandidate = filteredEvents.some(ev => {
+    const mg = ev.game || ev.mini_game || null;
+    return Boolean(mg && !isKnownMiniGame(mg));
+  });
+  const flaggedUnsupportedScopes = new Set<string>();
+  if (hasUnsupportedCandidate) {
+    const unsupportedRows = await db
+      .prepare("SELECT scope FROM data_quality_flags WHERE session_id = ? AND flag = 'unsupported_mini_game'")
+      .bind(sessionId)
+      .all<{ scope: string }>();
+    for (const r of unsupportedRows.results || []) {
+      flaggedUnsupportedScopes.add(r.scope);
+    }
+  }
+
   let ingested = 0;
   let duplicates = 0;
 
@@ -107,6 +124,20 @@ export async function ingestTelemetryBatch(
       continue;
     }
     batchSeqs.set(seq, fp);
+
+    // Retain the raw event for audit purposes, but make unexpected identifiers
+    // visible to reviewers. Known research-bank identifiers remain accepted as
+    // retained research telemetry; candidate derivation excludes them later.
+    if (miniGame && !isKnownMiniGame(miniGame)) {
+      const scope = `seq_${seq}`;
+      if (!flaggedUnsupportedScopes.has(scope)) {
+        flaggedUnsupportedScopes.add(scope);
+        stmts.push(
+          db.prepare("INSERT INTO data_quality_flags (session_id, scope, flag, detail) VALUES (?, ?, 'unsupported_mini_game', ?)")
+            .bind(sessionId, scope, `Unsupported mini_game identifier: ${miniGame}`)
+        );
+      }
+    }
 
     const stateJson = ev.state ? JSON.stringify(ev.state) : (ev.state_json || null);
     const dataJson = ev.data ? JSON.stringify(ev.data) : (ev.data_json || null);

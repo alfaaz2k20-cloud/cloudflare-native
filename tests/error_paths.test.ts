@@ -110,6 +110,8 @@ describe('Error Paths & Defensive Security Integration Test Suite', () => {
       const s1Data: any = await c1Res.json();
       const s1 = s1Data.session_id;
 
+      const futureDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+
       // Book slot for candidate 1
       const book1Res = await app.request('/recruit/schedule-interview', {
         method: 'POST',
@@ -118,7 +120,7 @@ describe('Error Paths & Defensive Security Integration Test Suite', () => {
           session_id: s1,
           candidate_name: 'Habba Khatoon',
           candidate_email: 'habba@alfaaz.local',
-          slot_date: '2026-11-25',
+          slot_date: futureDate,
           slot_time: '03:00 PM'
         })
       }, getTestEnv());
@@ -142,7 +144,7 @@ describe('Error Paths & Defensive Security Integration Test Suite', () => {
           session_id: s2,
           candidate_name: 'Mahjoor',
           candidate_email: 'mahjoor@alfaaz.local',
-          slot_date: '2026-11-25',
+          slot_date: futureDate,
           slot_time: '03:00 PM'
         })
       }, getTestEnv());

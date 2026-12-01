@@ -74,8 +74,8 @@ function runQ1InformationSeeking(app, renderHeader, logEvent, onComplete) {
  { id: 'state_excise_record', label: 'City Tax Register (Official tax collection book)' }
  ],
  optional_resources: [
- { id: 'OPT_USEFUL_1', topic: 'Register Stitching Styles', info_value: 'high', summary: 'Red thread stitching was reserved for registered craft guilds.' },
- { id: 'OPT_CONTROL_1', topic: 'Filing Code Reference', info_value: 'low', summary: 'Old municipal tax files use code series B.' }
+ { id: 'OPT_USEFUL_3', topic: 'Register Stitching Styles', info_value: 'high', summary: 'Red thread stitching was reserved for registered craft guilds.' },
+ { id: 'OPT_CONTROL_3', topic: 'Filing Code Reference', info_value: 'low', summary: 'Old municipal tax files use code series B.' }
  ]
  }
  ];
@@ -178,9 +178,9 @@ function runQ1InformationSeeking(app, renderHeader, logEvent, onComplete) {
   const tipBtn = document.getElementById('btnResearchNote');
   if (tipBtn) {
     tipBtn.onclick = () => {
-      const resId = d.optional_resources[0]?.id || 'OPT_USEFUL_1';
+      const resId = d.optional_resources[0]?.id || `OPT_USEFUL_${currentDecision + 1}`;
       openedTips[currentDecision] = true;
-      logEvent('help_requested', {
+      logEvent('optional_resource_viewed', {
         trial_index: currentDecision,
         stimulus_id: d.stimulus_id,
         resource_id: resId,
